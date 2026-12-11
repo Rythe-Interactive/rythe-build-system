@@ -28,7 +28,7 @@ local projects = {}
 --  floating_point_config               | "Default"                     | Floating point configuration for the compiler to use, valid values: "Default", "Fast", "Strict", "None"
 --  vector_extensions                   | nil                           | Which vector extension to enable, see: https://premake.github.io/docs/vectorextensions/
 --  isa_extensions                      | nil                           | see: https://premake.github.io/docs/isaextensions/
---  defines                             | [empty]                       | Additional defines on top of the default ones Rythe will add (PROJECT_NAME, PROJECT_FULL_NAME, PROJECT_NAMESPACE)
+--  defines                             | [empty]                       | Additional defines on top of the default ones Rythe will add (RYTHE_PROJECT_NAME, RYTHE_PROJECT_FULL_NAME, RYTHE_PROJECT_NAMESPACE)
 --  files                               | ["./**"]                      | File filter patterns to find source files with
 --  exclude_files                       | nil                           | Exclude patterns to exclude source files with
 --  additional_include_dirs             | [empty]                       | Additional include dirs for #include ""
@@ -327,16 +327,16 @@ local function loadProject(projectId, project, name, projectType)
     end
 
     if utils.tableIsEmpty(project.defines) then
-        project.defines = { "PROJECT_NAME=" .. project.alias, "PROJECT_FULL_NAME=" .. project.name }
+        project.defines = { "RYTHE_PROJECT_NAME=" .. project.alias, "RYTHE_PROJECT_FULL_NAME=" .. project.name }
     else
-        project.defines[#project.defines +1 ] = "PROJECT_NAME=" .. project.alias
-        project.defines[#project.defines +1 ] = "PROJECT_FULL_NAME=" .. project.name
+        project.defines[#project.defines +1 ] = "RYTHE_PROJECT_NAME=" .. project.alias
+        project.defines[#project.defines +1 ] = "RYTHE_PROJECT_FULL_NAME=" .. project.name
     end
 
     if project.namespace ~= "" then
-        project.defines[#project.defines +1 ] = "PROJECT_NAMESPACE=" .. project.namespace
+        project.defines[#project.defines +1 ] = "RYTHE_PROJECT_NAMESPACE=" .. project.namespace
     else
-        project.defines[#project.defines +1 ] = "PROJECT_NAMESPACE"
+        project.defines[#project.defines +1 ] = "RYTHE_PROJECT_NAMESPACE"
     end
 
     if project.files == nil then -- files can be an empty table if no files need to be loaded

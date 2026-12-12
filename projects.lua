@@ -44,6 +44,9 @@ local projects = {}
 --  pch_auto_generate                   | false                         | Let build system generate pch
 --  debug_args                          | nil                           | List of arguments to provide to the executable while debugging.
 --  natvis                              | nil                           | Natvis file (will take a file named ".natvis" if it exists and no value is provided)
+--  reflection_enabled                  | false                         | Enable reflection data generation
+--  reflection_file_name                | ".rythe_reflection_files"     | File to get reflection headers from
+--  reflection_auto_generate            | false                         | Let build system generate reflection file 
 
 local function folderToProjectType(projectFolder)
     if projectFolder == "applications" then
@@ -326,6 +329,26 @@ local function loadProject(projectId, project, name, projectType)
         project.pch_enabled = true
     end
 
+    if project.reflection_enabled == nil then
+        project.reflection_enabled = false
+    end
+
+    if project.reflection_auto_generate == nil then
+        project.reflection_auto_generate = false
+    end
+
+    if project.reflection_auto_generate then
+        project.reflection_enabled = true
+    end
+
+    if project.reflection_file_name == nil then
+        if project.reflection_enabled then
+            project.reflection_file_name = ".rythe_reflection_files"
+        end
+    else
+        project.reflection_enabled = true
+    end
+
     if utils.tableIsEmpty(project.defines) then
         project.defines = { "RYTHE_PROJECT_NAME=" .. project.alias, "RYTHE_PROJECT_FULL_NAME=" .. project.name }
     else
@@ -480,17 +503,19 @@ local function setupDebugNoInline()
         symbols("On")
 end
 
-local function sanitizeDebugArgs(config, variant, proj, projectType)
+local function substitutePathTokens(config, variant, proj, projectType, table)
     local objPath = os.realpath(rythe.workspace.location .. "/bin/obj/" .. rythe.configName(config) .. rythe.targetVariantSuffix(variant) .. "/" .. proj.name .. projectNameSuffix(projectType) )
     local pchBinPath = objPath .. fs.getPathSeperator() .. proj.name .. projectNameSuffix(projectType) .. rythe.targetSuffix(config) .. ".pch"
+    local binPath = os.realpath(rythe.workspace.location .. "/bin")
 
-    local debugArgs = {}
-    for i, arg in ipairs(proj.debug_args) do
+    local entries = {}
+    for i, arg in ipairs(table) do
         local result = string.gsub(arg, "%$pch_bin%$", pchBinPath)
-        debugArgs[#debugArgs + 1] = string.gsub(result, "%$obj_path%$", objPath)
+        result = string.gsub(result, "%$bin_path%$", binPath)
+        entries[#entries + 1] = string.gsub(result, "%$obj_path%$", objPath)
     end
 
-    return debugArgs
+    return entries
 end
 
 local function setupDefault(config, proj, projectType, linkTargets)
@@ -500,7 +525,10 @@ local function setupDefault(config, proj, projectType, linkTargets)
         targetsuffix(rythe.targetVariantSuffix(rythe.configurationVariants.DEFAULT) .. rythe.targetSuffix(config))
         toolset(buildSettings.toolsets[config][rythe.configurationVariants.DEFAULT])
         if proj.debug_args ~= nil then
-            debugargs(sanitizeDebugArgs(config, rythe.configurationVariants.DEFAULT, proj, projectType))
+            debugargs(substitutePathTokens(config, rythe.configurationVariants.DEFAULT, proj, projectType, proj.debug_args))
+        end
+        if proj.pre_build ~= nil then                
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.DEFAULT, proj, projectType, proj.pre_build))
         end
 end
 
@@ -517,7 +545,10 @@ local function setupAsan(config, proj, projectType, linkTargets)
         targetsuffix(rythe.targetVariantSuffix(rythe.configurationVariants.ASAN) .. rythe.targetSuffix(config))
         toolset(buildSettings.toolsets[config][rythe.configurationVariants.ASAN])
         if proj.debug_args ~= nil then
-            debugargs(sanitizeDebugArgs(config, rythe.configurationVariants.ASAN, proj, projectType))
+            debugargs(substitutePathTokens(config, rythe.configurationVariants.ASAN, proj, projectType, proj.debug_args))
+        end
+        if proj.pre_build ~= nil then                
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.ASAN, proj, projectType, proj.pre_build))
         end
 end
 
@@ -531,7 +562,31 @@ local function setupProfiling(config, proj, projectType, linkTargets)
         targetsuffix(rythe.targetVariantSuffix(rythe.configurationVariants.PROFILING) .. rythe.targetSuffix(config))
         toolset(buildSettings.toolsets[config][rythe.configurationVariants.PROFILING])
         if proj.debug_args ~= nil then
-            debugargs(sanitizeDebugArgs(config, rythe.configurationVariants.PROFILING, proj, projectType))
+            debugargs(substitutePathTokens(config, rythe.configurationVariants.PROFILING, proj, projectType, proj.debug_args))
+        end
+        if proj.pre_build ~= nil then                
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.PROFILING, proj, projectType, proj.pre_build))
+        end
+end
+
+local function setupUtilDefault(config, proj, projectType, linkTargets)
+    filter { "configurations:not *-asan", "configurations:not *-profiling", getConfigFilter(config) }
+        if proj.pre_build ~= nil then                
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.DEFAULT, proj, projectType, proj.pre_build))
+        end
+end
+
+local function setupUtilAsan(config, proj, projectType, linkTargets)
+    filter { "configurations:*-asan", getConfigFilter(config) }
+        if proj.pre_build ~= nil then                
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.ASAN, proj, projectType, proj.pre_build))
+        end
+end
+
+local function setupUtilProfiling(config, proj, projectType, linkTargets)
+    filter { "configurations:*-profiling", getConfigFilter(config) }
+        if proj.pre_build ~= nil then                
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.PROFILING, proj, projectType, proj.pre_build))
         end
 end
 
@@ -683,6 +738,12 @@ function projects.submit(proj)
         [rythe.configurationVariants.PROFILING] = setupProfiling      
     }
 
+    local variantUtilSetup = {
+        [rythe.configurationVariants.DEFAULT] = setupUtilDefault,
+        [rythe.configurationVariants.ASAN] = setupUtilAsan,
+        [rythe.configurationVariants.PROFILING] = setupUtilProfiling      
+    }
+
     for i, projectType in ipairs(proj.types) do
         local fullGroupPath = projectTypeGroupPrefix(projectType) .. proj.group
         local binDir = rythe.workspace.location .. "/bin/"
@@ -696,10 +757,6 @@ function projects.submit(proj)
             location("build/" .. _ACTION .. "/" .. proj.group)
 
             fastuptodate(proj.fast_up_to_date_check)
-
-            if proj.pre_build ~= nil then                
-                prebuildcommands(proj.pre_build)
-            end
 
             if proj.post_build ~= nil then                
                 postbuildcommands(proj.post_build)
@@ -866,6 +923,45 @@ function projects.submit(proj)
                 vpaths({ ["test utils"] = _MAIN_SCRIPT_DIR .. "/utils/test utils/**" })
             end
 
+            if proj.reflection_enabled and isProjectTypeMainType(projectType) then
+                local reflectionFile, parentDir
+
+                local lastDirIndex = string.match(proj.reflection_file_name, "^.*()/")
+                if string.find(proj.reflection_file_name, "^(%.[/\\])") == nil then
+                    if lastDirIndex == nil then
+                        parentDir = proj.location .. "/"
+                        reflectionFile = proj.location .. "/" .. proj.reflection_file_name
+                    else
+                        parentDir = string.sub(proj.reflection_file_name, 1, lastDirIndex)
+                        reflectionFile = proj.reflection_file_name
+                    end
+                else
+                    reflectionFile = proj.location .. "/" .. string.sub(proj.reflection_file_name, 3)
+                    parentDir = proj.location .. "/" .. string.sub(proj.reflection_file_name, 3, lastDirIndex)
+                end
+
+                if not os.isdir(parentDir) then
+                    os.mkdir(parentDir)
+                end
+
+                if proj.reflection_auto_generate then
+                    local reflectionFileContent = "";
+                    for i, file in ipairs(os.matchfiles(projectSrcDir .. "**/*.hpp")) do
+                        reflectionFileContent = reflectionFileContent .. os.realpath(file) .. "\n"
+                    end
+
+                    io.writefile(reflectionFile, reflectionFileContent)
+                    utils.printIndented("Generated: " .. reflectionFile)
+                else
+                    if not os.isfile(reflectionFile) then
+                        io.writefile(reflectionFile, "")
+                        utils.printIndented("Created: " .. reflectionFile)
+                    end
+                end
+
+                
+            end
+
             if proj.pch_enabled and isProjectTypeMainType(projectType) then
                 local pchHeader, pchSource, pchParentDir
 
@@ -955,6 +1051,12 @@ function projects.submit(proj)
                     configSetup[config]()
                     for j, variant in pairs(rythe.configurationVariants) do
                         variantSetup[variant](config, proj, projectType, linkTargets)
+                    end
+                end
+            else
+                for i, config in pairs(rythe.configuration) do
+                    for j, variant in pairs(rythe.configurationVariants) do
+                        variantUtilSetup[variant](config, proj, projectType, linkTargets)
                     end
                 end
             end

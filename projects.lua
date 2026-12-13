@@ -46,7 +46,8 @@ local projects = {}
 --  natvis                              | nil                           | Natvis file (will take a file named ".natvis" if it exists and no value is provided)
 --  reflection_enabled                  | false                         | Enable reflection data generation
 --  reflection_file_name                | ".rythe_reflection_files"     | File to get reflection headers from
---  reflection_auto_generate            | false                         | Let build system generate reflection file 
+--  reflection_auto_generate            | false                         | Let build system generate reflection file
+--  reflection_commands                  | nil                           | Command for generating reflection, will be auto generated if left nil
 
 local function folderToProjectType(projectFolder)
     if projectFolder == "applications" then
@@ -504,7 +505,7 @@ local function setupDebugNoInline()
 end
 
 local function substitutePathTokens(config, variant, proj, projectType, table)
-    local objPath = os.realpath(rythe.workspace.location .. "/bin/obj/" .. rythe.configName(config) .. rythe.targetVariantSuffix(variant) .. "/" .. proj.name .. projectNameSuffix(projectType) )
+    local objPath = os.realpath(rythe.workspace.location .. "/bin/obj/" .. rythe.configName(config) .. rythe.targetVariantSuffix(variant) .. "/" .. proj.name .. projectNameSuffix(projectType))
     local pchBinPath = objPath .. fs.getPathSeperator() .. proj.name .. projectNameSuffix(projectType) .. rythe.targetSuffix(config) .. ".pch"
     local binPath = os.realpath(rythe.workspace.location .. "/bin")
 
@@ -530,6 +531,9 @@ local function setupDefault(config, proj, projectType, linkTargets)
         if proj.pre_build ~= nil then                
             prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.DEFAULT, proj, projectType, proj.pre_build))
         end
+        if proj.reflection_commands ~= nil then
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.DEFAULT, proj, projectType, proj.reflection_commands))
+        end
 end
 
 local function setupAsan(config, proj, projectType, linkTargets)
@@ -550,6 +554,9 @@ local function setupAsan(config, proj, projectType, linkTargets)
         if proj.pre_build ~= nil then                
             prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.ASAN, proj, projectType, proj.pre_build))
         end
+        if proj.reflection_commands ~= nil then
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.ASAN, proj, projectType, proj.reflection_commands))
+        end
 end
 
 local function setupProfiling(config, proj, projectType, linkTargets)
@@ -566,6 +573,9 @@ local function setupProfiling(config, proj, projectType, linkTargets)
         end
         if proj.pre_build ~= nil then                
             prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.PROFILING, proj, projectType, proj.pre_build))
+        end
+        if proj.reflection_commands ~= nil then
+            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.PROFILING, proj, projectType, proj.reflection_commands))
         end
 end
 
@@ -940,6 +950,26 @@ function projects.submit(proj)
                     parentDir = proj.location .. "/" .. string.sub(proj.reflection_file_name, 3, lastDirIndex)
                 end
 
+                filePatterns[#filePatterns + 1] = reflectionFile
+
+                if proj.reflection_commands == nil then
+                    proj.reflection_commands = {
+                        os.realpath(binDir .. "rythe/rythe-reflection-generator/rythe-reflection-generator"),
+                        "--c",
+                        "--intermediates=$obj_path$",
+                        "--arg=-std=c++23",
+                        "--im=g"
+                    }
+                    for i, includeDir in ipairs(externalIncludeDirs) do
+                        local includeFullPath = os.realpath(includeDir)
+                        if includeFullPath:sub(-1) == "\\" then
+                            includeFullPath = includeFullPath:sub(1, -2)
+                        end
+                        proj.reflection_commands[#proj.reflection_commands + 1] = "--arg=\"-isystem" .. includeFullPath .. "\""
+                    end
+                    proj.reflection_commands[#proj.reflection_commands + 1] = os.realpath(reflectionFile)
+                end
+
                 if not os.isdir(parentDir) then
                     os.mkdir(parentDir)
                 end
@@ -958,8 +988,6 @@ function projects.submit(proj)
                         utils.printIndented("Created: " .. reflectionFile)
                     end
                 end
-
-                
             end
 
             if proj.pch_enabled and isProjectTypeMainType(projectType) then

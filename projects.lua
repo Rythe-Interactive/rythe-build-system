@@ -47,7 +47,6 @@ local projects = {}
 --  reflection_enabled                  | false                         | Enable reflection data generation
 --  reflection_file_name                | ".rythe_reflection_files"     | File to get reflection headers from
 --  reflection_auto_generate            | false                         | Let build system generate reflection file
---  reflection_commands                  | nil                           | Command for generating reflection, will be auto generated if left nil
 
 local function folderToProjectType(projectFolder)
     if projectFolder == "applications" then
@@ -531,9 +530,6 @@ local function setupDefault(config, proj, projectType, linkTargets)
         if proj.pre_build ~= nil then                
             prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.DEFAULT, proj, projectType, proj.pre_build))
         end
-        if proj.reflection_commands ~= nil then
-            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.DEFAULT, proj, projectType, proj.reflection_commands))
-        end
 end
 
 local function setupAsan(config, proj, projectType, linkTargets)
@@ -554,9 +550,6 @@ local function setupAsan(config, proj, projectType, linkTargets)
         if proj.pre_build ~= nil then                
             prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.ASAN, proj, projectType, proj.pre_build))
         end
-        if proj.reflection_commands ~= nil then
-            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.ASAN, proj, projectType, proj.reflection_commands))
-        end
 end
 
 local function setupProfiling(config, proj, projectType, linkTargets)
@@ -573,9 +566,6 @@ local function setupProfiling(config, proj, projectType, linkTargets)
         end
         if proj.pre_build ~= nil then                
             prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.PROFILING, proj, projectType, proj.pre_build))
-        end
-        if proj.reflection_commands ~= nil then
-            prebuildcommands(substitutePathTokens(config, rythe.configurationVariants.PROFILING, proj, projectType, proj.reflection_commands))
         end
 end
 
@@ -952,24 +942,6 @@ function projects.submit(proj)
 
                 filePatterns[#filePatterns + 1] = reflectionFile
 
-                if proj.reflection_commands == nil then
-                    proj.reflection_commands = {
-                        os.realpath(binDir .. "rythe/rythe-reflection-generator/rythe-reflection-generator"),
-                        "--c",
-                        "--intermediates=$obj_path$",
-                        "--arg=-std=c++23",
-                        "--im=g"
-                    }
-                    for i, includeDir in ipairs(externalIncludeDirs) do
-                        local includeFullPath = os.realpath(includeDir)
-                        if includeFullPath:sub(-1) == "\\" then
-                            includeFullPath = includeFullPath:sub(1, -2)
-                        end
-                        proj.reflection_commands[#proj.reflection_commands + 1] = "--arg=\"-isystem" .. includeFullPath .. "\""
-                    end
-                    proj.reflection_commands[#proj.reflection_commands + 1] = os.realpath(reflectionFile)
-                end
-
                 if not os.isdir(parentDir) then
                     os.mkdir(parentDir)
                 end
@@ -977,7 +949,9 @@ function projects.submit(proj)
                 if proj.reflection_auto_generate then
                     local reflectionFileContent = "";
                     for i, file in ipairs(os.matchfiles(projectSrcDir .. "**/*.hpp")) do
-                        reflectionFileContent = reflectionFileContent .. os.realpath(file) .. "\n"
+                        if string.find(file, "generated") == nil then
+                            reflectionFileContent = reflectionFileContent .. os.realpath(file) .. "\n"
+                        end
                     end
 
                     io.writefile(reflectionFile, reflectionFileContent)
@@ -988,6 +962,20 @@ function projects.submit(proj)
                         utils.printIndented("Created: " .. reflectionFile)
                     end
                 end
+                
+                local reflectionCommand = os.realpath(binDir .. "rythe/rythe-reflection-generator/rythe-reflection-generator") .. " --c --intermediates=" .. os.realpath(binDir .. "obj/reflection_data/" .. proj.name) .. " --arg=-std=c++23 --im=g "
+                for i, includeDir in ipairs(externalIncludeDirs) do
+                    local includeFullPath = os.realpath(includeDir)
+                    if includeFullPath:sub(-1) == "\\" then
+                        includeFullPath = includeFullPath:sub(1, -2)
+                    end
+                    reflectionCommand = reflectionCommand .. "--arg=\"-isystem" .. includeFullPath .. "\" "
+                end
+                reflectionCommand = reflectionCommand .. os.realpath(reflectionFile)
+
+                local output, errorCode = os.outputof(reflectionCommand)
+                utils.printIndented(output)
+                utils.printIndented("Reflection generation returned: " .. tostring(errorCode))
             end
 
             if proj.pch_enabled and isProjectTypeMainType(projectType) then
